@@ -342,6 +342,7 @@ const fine=x=>/^\d{4}-\d\d-\d\d$/.test(x.d),okP=x=>fine(x)&&!!x.i,okE=x=>fine(x)
 const setLast=(c,docs)=>{for(const m in docs){const p=c+'/'+m;for(const k of keys[p]||[])delete last[k];const l=keys[p]=[],x=docs[m];if(!x)continue;
   if(c!=='months'){last[p]=JSON.stringify(x);l.push(p);continue}
   for(const f of['shifts','offs','punches','ev'])for(const k in x[f])if(f==='punches'?okP(x[f][k]):f==='ev'?okE(x[f][k]):true){const q=p+'/'+f+'/'+k;last[q]=JSON.stringify(x[f][k]);l.push(q)}}};
+let also=null; // 次の保存と同じ一回の書き込みに入れる処理（ログインIDの変更用）
 const mine=p=>boss()||p.startsWith(`months/${ui.me}_`)||p.startsWith('logs/');
 function save(){
   try{localStorage.setItem('lowgo-office-ui',JSON.stringify({skin:ui.skin}))}catch{}
@@ -351,7 +352,7 @@ function save(){
     const[c,id,f,k]=p.split('/'),x=p in cur?JSON.parse(cur[p]):null,d=docs[c+'/'+id]||={c,id,f:[],data:{}};
     if(f){(d.data[f]||={})[k]=x??deleteField();d.f.push(new FieldPath(f,k))}else d.data=x;if(p in cur){last[p]=cur[p];(keys[c+'/'+id]||=[]).push(p)}else delete last[p]}
   const l=Object.values(docs);if(!l.length)return;
-  for(let i=0;i<l.length;i+=400){const w=writeBatch(db);for(const d of l.slice(i,i+400)){const r=doc(db,d.c,d.id);if(d.f.length)w.set(r,d.data,{mergeFields:d.f});else if(d.data)w.set(r,d.data);else w.delete(r)}b.push(w.commit())}
+  for(let i=0;i<l.length;i+=400){const w=writeBatch(db);for(const d of l.slice(i,i+400)){const r=doc(db,d.c,d.id);if(d.f.length)w.set(r,d.data,{mergeFields:d.f});else if(d.data)w.set(r,d.data);else w.delete(r)}if(!i&&also){also(w);also=null}b.push(w.commit())}
   Promise.all(b).catch(e=>{console.error(e);setLast('months',R.months);setLast('users',R.users);rebuild();toast('保存できませんでした。もう一度お試しください')})}
 /* 届いたデータから S を作り直す。同じ id のものは中身だけ差し替え、編集中の画面や取り消しの参照先を保つ */
 function rebuild(){
@@ -402,9 +403,12 @@ function dAcc(u){if(!boss())return;let c=u?.color||COLORS.find(x=>!S.users.some(
     const b=D.querySelector('.main');b.disabled=true;try{
       const id=u?.id||uid(),was=u?.login;
       if(pw)await issue(id,lg,pw,w=>{if(was&&was!==lg)w.delete(doc(db,'ids',was))});
-      else if(was!==lg){const o=await getDoc(doc(db,'ids',was)),w=writeBatch(db);w.set(doc(db,'ids',lg),o.data());w.delete(doc(db,'ids',was));await w.commit()}
-      const t=U(id)||{id,active:true,no:Math.max(0,...S.users.map(x=>x.no||0))+1},wasRole=t.role;Object.assign(t,{name,login:lg,role,color:c});if(!u)S.users.push(t);else if(role==='owner'&&wasRole!=='owner')out1();
-      log('account',`${name}さんのアカウントを${u?pw?'変更し、パスワードを再発行':'変更':'追加'}`);done()
+      else if(was!==lg){let e=self?auth.currentUser.email.split('@')[0]:null;for(const k of[was,lg])if(!e){const o=await getDoc(doc(db,'ids',k));if(o.exists())e=o.data().e}
+        if(!e){b.disabled=false;return done('ログインIDを変えるには、新しいパスワードも入れてください')}
+        also=w=>{w.set(doc(db,'ids',lg),{e});w.delete(doc(db,'ids',was))}}
+      const t=U(id)||{id,active:true,no:Math.max(0,...S.users.map(x=>x.no||0))+1},wasRole=t.role,by=me().name;Object.assign(t,{name,login:lg,role,color:c});if(!u)S.users.push(t);else if(role==='owner'&&wasRole!=='owner')out1();
+      log('account',`${name}さんのアカウントを${u?pw?'変更し、パスワードを再発行':'変更':'追加'}`);S.logs[0].name=by; // 自分の名前を変えたときも、変更前の名前で記録する（ルールが保存済みの名前と照らし合わせる）
+      done()
     }catch(e){console.error(e);b.disabled=false;done('保存できませんでした。通信を確かめて、もう一度お試しください')}},{del:u&&!self&&(u.active?'利用を停止':'利用を再開')})}
 const dMe=()=>dlg(esc(me().name)+'さん',`<div class="form"><label class="w" for="p0">今のパスワード<input id="p0" type="password" autocomplete="current-password" required></label><label class="w" for="p1">新しいパスワード（8文字以上）<input id="p1" type="password" autocomplete="new-password" minlength="8" required></label></div><button type="button" class="big" data-a="logout">ログアウト</button>`,async()=>{
   const b=D.querySelector('.main');b.disabled=true;try{const u=auth.currentUser;await reauthenticateWithCredential(u,EmailAuthProvider.credential(u.email,v('p0')));await updatePassword(u,v('p1'));D.close();toast('パスワードを変更しました')}
