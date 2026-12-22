@@ -88,11 +88,11 @@ function moveShift(k,d){
 /* まとめて入力の対象日。日付選択と、曜日の繰り返し（開始日〜終了月の末日）の2通り */
 function targets(){
   const st=(d,t)=>S.offs[ui.bu+'|'+d]===t,has=d=>!!S.shifts[ui.bu+'|'+d];
-  let all=ui.pick,full=[],kept=[];
+  let all=ui.pick,full=[],kept=[],hs=[]; // hs：繰り返しのときだけ外す祝日
   if(ui.bm==='rep'){all=[];if(ui.rf&&ui.wd.length)for(let d=ui.rf,e=add(addM(ui.rt,1)+'-01',-1);d<=e;d=add(d,1))if(ui.wd.includes(dow(d)))all.push(d);
-    full=all.filter(d=>st(d,'full'));kept=ui.keep?all.filter(d=>has(d)&&!st(d,'full')):[]}
+    hs=all.filter(hol);all=all.filter(d=>!hol(d));full=all.filter(d=>st(d,'full'));kept=ui.keep?all.filter(d=>has(d)&&!st(d,'full')):[]}
   const ds=all.filter(d=>!st(d,'full')&&!kept.includes(d)&&!(ui.bm==='rep'&&ui.ex.includes(d)));
-  return{all,full,kept,ds,soft:ds.filter(d=>st(d,'soft')),ov:ds.filter(has)}}
+  return{all,full,kept,hs,ds,soft:ds.filter(d=>st(d,'soft')),ov:ds.filter(has)}}
 const few=l=>l.slice(0,4).map(md).join('、')+(l.length>4?` ほか${l.length-4}日`:'');
 const ym=m=>`${+m.slice(0,4)}年${+m.slice(5)}月`,wds=()=>[1,2,3,4,5,6,0].filter(i=>ui.wd.includes(i)).map(i=>W[i]).join('・');
 function setOff(u,d,t){
@@ -200,10 +200,10 @@ const accs=()=>S.users.map(x=>`<li>${line(true,`id="ac-${esc(x.id)}" data-a="acc
 const opt=(l,cur)=>l.map(x=>`<option value="${esc(x.id)}" ${x.id===cur?'selected':''}>${esc(x.name)}</option>`).join('');
 const SUB={
 shift(){const u=staff().find(x=>x.id===ui.bu)||staff()[0];if(!u)return'<p>「アカウント」で従業員を追加すると、シフトを入力できます。</p>';ui.bu=u.id;
-  const rep=ui.bm==='rep',{ds,soft,ov,full,kept}=targets(),m0=today().slice(0,7),ms=Array.from({length:25},(_,i)=>addM(m0,i));
+  const rep=ui.bm==='rep',{ds,soft,ov,full,kept,hs}=targets(),m0=today().slice(0,7),ms=Array.from({length:25},(_,i)=>addM(m0,i));
   return`<div class="split"><div>${mbar()}${grid([u],'pick',d=>ds.includes(d),'mini pick',x=>x.u==='all'||x.u===u.id)}${legend()}</div>
 <section class="side"><h2>シフトを入力</h2>${seg([['pick','日付を選ぶ'],['rep','曜日で繰り返す']],ui.bm,'bm')}<div class="form"><label class="w" for="bu">従業員<select id="bu">${opt(staff(),u.id)}</select></label><label for="bs">開始${tin('bs',ui.bs,'required')}</label><label for="be">終了${tin('be',ui.be)}</label><p class="w sub">終了は空欄でも登録できます。</p><div class="w">${wsel('b',ui.bw)}</div>${rep?`<div class="w"><p class="sub" id="wl">曜日</p><div class="wds" role="group" aria-labelledby="wl">${[1,2,3,4,5,6,0].map(i=>`<button id="wd-${i}" data-a="wd" data-k="${i}" aria-pressed="${ui.wd.includes(i)}" aria-label="${W[i]}曜日">${W[i]}</button>`).join('')}</div></div><label for="rf">開始日<input type="date" id="rf" value="${esc(ui.rf)}"></label><label for="rt">終了月（末日まで）<select id="rt">${ms.map(m=>`<option value="${m}" ${m===ui.rt?'selected':''}>${ym(m)}</option>`).join('')}</select></label>`:''}</div>${rep?`<label class="ck" for="keep"><input type="checkbox" id="keep" ${ui.keep?'checked':''}><span>登録済みの日は変更しない</span></label>`:''}
-${rep&&ui.wd.length?`<p class="sub">黒い日付が対象です。押すとその日を外せます。${full.length?`<br>完全出勤不可の${full.length}日は登録しません。`:''}${kept.length?`<br>登録済みの${kept.length}日はそのまま残します。`:''}</p>`:''}
+${rep&&ui.wd.length?`<p class="sub">黒い日付が対象です。押すとその日を外せます。${hs.length?`<br>祝日の${hs.length}日は登録しません：${few(hs)}`:''}${full.length?`<br>完全出勤不可の${full.length}日は登録しません。`:''}${kept.length?`<br>登録済みの${kept.length}日はそのまま残します。`:''}</p>`:''}
 ${soft.length?`<p class="msg warn">先約アリの日を含みます：${few(soft)}</p>`:''}${ov.length?`<p class="msg warn">登録済みのシフトを上書きします：${few(ov)}</p>`:''}
 <button id="bg" class="main" style="width:100%;margin-top:12px;min-height:52px" data-a="bulk" ${ds.length?'':'disabled'}>${ds.length?ds.length+'日分を登録':rep?ui.wd.length?'登録できる日がありません':'曜日を選択':'カレンダーで日付を選択'}</button>${ui.pick.length||(rep&&ui.wd.length)?'<button id="bc" style="width:100%;margin-top:8px" data-a="pickclear">選択を解除</button>':''}<button id="ds0" class="dl" data-a="since">〇日以降のシフトを全削除</button></section></div>`},
 punch(){if(!staff().some(u=>u.id===ui.fu))ui.fu='';const ps=S.punches.filter(p=>p.d.startsWith(ui.month)&&U(p.u).role==='staff'&&(!ui.fu||p.u===ui.fu)&&(!ui.fa||p.auto)).sort((a,b)=>a.d+a.i<b.d+b.i?1:-1);
@@ -280,7 +280,7 @@ day:b=>{ui.day=b.dataset.d;draw();dDay(ui.day)},
 myday:b=>dOff(ui.me,b.dataset.d),punch,
 pick:b=>{const d=b.dataset.d;if(S.offs[ui.bu+'|'+d]==='full')return toast(`${md(d)} は完全出勤不可のため選べません`);
   const t=(l)=>l.includes(d)?l.filter(x=>x!==d):[...l,d].sort();
-  if(ui.bm==='pick')ui.pick=t(ui.pick);else{const x=targets();if(x.kept.includes(d))return toast(`${md(d)} は登録済みです`);if(!x.all.includes(d))return toast('選んだ曜日と期間の外の日です');ui.ex=t(ui.ex)}draw()},
+  if(ui.bm==='pick')ui.pick=t(ui.pick);else{const x=targets();if(x.hs.includes(d))return toast(`${md(d)} は${hol(d)}のため登録しません。入れるときは「日付を選ぶ」で登録してください`);if(x.kept.includes(d))return toast(`${md(d)} は登録済みです`);if(!x.all.includes(d))return toast('選んだ曜日と期間の外の日です');ui.ex=t(ui.ex)}draw()},
 bm:b=>{ui.bm=b.dataset.k;ui.pick=[];ui.ex=[];draw()},
 wd:b=>{const k=+b.dataset.k;ui.wd=ui.wd.includes(k)?ui.wd.filter(x=>x!==k):[...ui.wd,k];draw()},
 since:dSince,
