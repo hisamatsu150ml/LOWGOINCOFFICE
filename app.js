@@ -314,6 +314,8 @@ document.addEventListener('pointerdown',e=>{eat=false;const el=e.target.closest?
 document.addEventListener('pointermove',e=>{if(!dg||e.pointerId!==dg.id)return;const far=Math.hypot(e.clientX-dg.x0,e.clientY-dg.y0);if(dg.g)dgMove(e.clientX,e.clientY);else if(far>(dg.touch?10:5)){if(dg.touch)dgEnd();else{dg.x=e.clientX;dg.y=e.clientY;dgOn()}}});
 document.addEventListener('pointerup',e=>{if(!dg||e.pointerId!==dg.id)return;const{g,k,d}=dg;dgEnd();if(g){eat=true;setTimeout(()=>eat=false,350);if(d)moveShift(k,d)}});
 document.addEventListener('pointercancel',dgEnd);document.addEventListener('keydown',e=>{if(e.key==='Escape')dgEnd()});
+/* 左右キーで月をめくる。入力欄の中、ポップアップの表示中、ドラッグ中は動かさない */
+document.addEventListener('keydown',e=>{const n={ArrowLeft:'#mp',ArrowRight:'#mn'}[e.key];if(!n||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||e.isComposing||D.open||dg||/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))return;const b=$(n);if(b){e.preventDefault();b.click()}});
 document.addEventListener('touchmove',e=>{if(dg?.g)e.preventDefault()},{passive:false});
 document.addEventListener('contextmenu',e=>{if(e.target.closest?.('[data-mv]')&&dg?.touch)e.preventDefault()});
 document.addEventListener('click',e=>{if(eat){eat=false;return}const b=e.target.closest('[data-a]');if(b)A[b.dataset.a](b)});
