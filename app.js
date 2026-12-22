@@ -48,7 +48,11 @@ const U=id=>S.users.find(u=>u.id===id),act=()=>S.users.filter(u=>u.active),
 /* シフト・出勤不可・打刻の対象は従業員だけ。代表は「予定」のみ持つ */
 staff=()=>act().filter(u=>u.role==='staff'),me=()=>U(ui.me);
 const boss=()=>me().role==='owner',can=u=>boss()||u===ui.me;
-const hm=t=>t.replace(/^0/,''),rng=x=>hm(x.s)+'–'+hm(x.e);
+const hm=t=>t.replace(/^0/,''),rng=x=>hm(x.s)+(x.e?'–'+hm(x.e):'〜'); // 終了なしは「10:00〜」
+/* 時刻の入力。1130、930、9、11:30、11時30分、全角のどれでも HH:MM に直す。空欄は ''、読めないときは null */
+const tm=x=>{x=x.normalize('NFKC').replace(/\s/g,'').replace('半','30分');if(!x)return'';
+  const m=x.match(/^(\d{1,2})[:.時](?:(\d{1,2})分?)?$/)||x.match(/^(\d{1,2}?)(\d\d)?$/);if(!m||+m[1]>23||+(m[2]||0)>59)return null;return m[1].padStart(2,'0')+':'+(m[2]||'0').padStart(2,'0')};
+const TMNG='時刻は 1130 や 11:30 のように入れてください',tin=(id,x,req='')=>`<input class="tm num" id="${id}" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="${req?'例 1130':'なし'}" value="${esc(x)}" ${req}>`;
 const log=(kind,text)=>S.logs.unshift({id:uid(),at:Date.now(),by:ui.me,name:me().name,kind,text});
 const openP=u=>S.punches.find(p=>p.u===u&&p.d===today()&&!p.o);
 /* 働き方：w は 'o'=出社、'h'=在宅 */
@@ -64,7 +68,7 @@ function setShift(u,d,s,e,w){
   const k=u+'|'+d,old=S.shifts[k];
   if(s===null){if(old){delete S.shifts[k];log('shift',`${U(u).name}さんの ${md(d)} のシフト ${rng(old)} を削除`)}return}
   if(S.offs[k]==='full')return'完全出勤不可の日には登録できません';
-  if(!s||!e||s>=e)return'終了は開始より後の時刻にしてください';
+  if(!s)return'開始時刻を入れてください';if(e&&s>=e)return'終了は開始より後の時刻にしてください';
   w=w||wk(old);if(old&&old.s===s&&old.e===e&&wk(old)===w)return;
   S.shifts[k]={s,e,w,by:ui.me};
   log('shift',`${U(u).name}さんの ${md(d)} のシフトを ${old?rng(old)+' '+wl(old)+' から '+rng({s,e})+' '+WL[w]+' に変更':rng({s,e})+' '+WL[w]+' で登録'}`)}
@@ -102,8 +106,8 @@ function setEvent(x,q){ // q が null なら削除。従業員は自分の予定
   if(x&&!S.events.includes(x))return'この予定はすでに削除されています';
   if(!q){S.events=S.events.filter(y=>y!==x);log('event',`予定「${el(x)}」を削除`);return}
   if(!q.t||!q.d)return'予定名と日付を入れてください';
-  if(!q.s!==!q.e)return'開始と終了は両方入れるか、両方空欄（終日）にしてください';
-  if(q.s&&q.s>=q.e)return'終了は開始より後の時刻にしてください';
+  if(q.e&&!q.s)return'終了だけは登録できません。開始時刻を入れてください';
+  if(q.e&&q.s>=q.e)return'終了は開始より後の時刻にしてください';
   if(!boss())q={...q,c:x?.c}; // 色を選べるのは代表だけ
   if(!x){S.events.push({id:uid(),...q});log('event',`予定「${el(q)}」を登録`);return}
   const was=el(x),re=(x.c??null)!==(q.c??null);if(was===el(q)&&!re)return;Object.assign(x,q);
@@ -165,11 +169,11 @@ const dot=(u,x)=>`<i class="${x&&wk(x)==='h'?'h':''}" ${col(u)}></i>`;
 const cix=c=>Math.max(0,COLORS.indexOf(c)),cvar=c=>c.startsWith('var')?`--c:${c};--ct:var(--bg)`:`--c:var(--p${cix(c)});--ct:var(--t${cix(c)});--k:var(--k${cix(c)});--q:var(--q${cix(c)})`;
 const col=u=>`style="${cvar(u.color)}"`,short=x=>rng(x).replace(/:00/g,'');
 const seg=(l,cur,a)=>`<div class="seg">${l.map(([k,t,x=''])=>`<button type="button" id="${a}-${k}" data-a="${a}" data-k="${k}" ${x} aria-pressed="${k===cur}">${t}</button>`).join('')}</div>`;
-/* 過ぎたシフト（今日は終了時刻を過ぎたもの）は薄く、これからのシフトは濃く出す */
-const gone=(d,s)=>d<today()||(d===today()&&s.e<=now().h);
+/* 過ぎたシフト（今日は終了時刻を過ぎたもの。終了なしは翌日から）は薄く、これからのシフトは濃く出す */
+const gone=(d,s)=>d<today()||(d===today()&&!!s.e&&s.e<=now().h);
 function chips(u,d){ // 1人につき必ず1段。予定がない日は空の段を置き、縦の位置をそろえる
   const k=u.id+'|'+d,s=S.shifts[k],o=S.offs[k],w=d===today()&&openP(u.id),nm=`<span class="nm1">${esc(u.name)}</span>`;
-  if(s||w)return`<span ${s&&d===today()&&!w?`data-pe="${s.e}"`:''} ${s&&boss()?`data-mv="${esc(k)}"`:''} class="chip ${!w&&gone(d,s)?'past':''} ${wk(w||s)==='h'?'h':''} ${w?'now':''}" ${col(u)}>${nm}<span class="t num">${s?short(s):'勤務中'}</span><span class="sr">${wl(w||s)}</span>${o?`<span title="${OFF[o].l}">${OFF[o].m}</span>`:''}</span>`;
+  if(s||w)return`<span ${s?.e&&d===today()&&!w?`data-pe="${s.e}"`:''} ${s&&boss()?`data-mv="${esc(k)}"`:''} class="chip ${!w&&gone(d,s)?'past':''} ${wk(w||s)==='h'?'h':''} ${w?'now':''}" ${col(u)}>${nm}<span class="t num">${s?short(s):'勤務中'}</span><span class="sr">${wl(w||s)}</span>${o?`<span title="${OFF[o].l}">${OFF[o].m}</span>`:''}</span>`;
   if(o)return`<span class="chip ${o==='full'?'f':'o'}" ${col(u)}><b>${OFF[o].m}</b>${nm}<span class="t">${o==='full'?'不可':'先約'}</span></span>`;
   return'<span class="chip"></span>'}
 /* 予定の帯の色：c は配色テーマの色番号（0〜7）。なければ予定の持ち主の色を薄く敷く */
@@ -198,7 +202,7 @@ const SUB={
 shift(){const u=staff().find(x=>x.id===ui.bu)||staff()[0];if(!u)return'<p>「アカウント」で従業員を追加すると、シフトを入力できます。</p>';ui.bu=u.id;
   const rep=ui.bm==='rep',{ds,soft,ov,full,kept}=targets(),m0=today().slice(0,7),ms=Array.from({length:25},(_,i)=>addM(m0,i));
   return`<div class="split"><div>${mbar()}${grid([u],'pick',d=>ds.includes(d),'mini pick',x=>x.u==='all'||x.u===u.id)}${legend()}</div>
-<section class="side"><h2>シフトを入力</h2>${seg([['pick','日付を選ぶ'],['rep','曜日で繰り返す']],ui.bm,'bm')}<div class="form"><label class="w" for="bu">従業員<select id="bu">${opt(staff(),u.id)}</select></label><label for="bs">開始<input type="time" id="bs" value="${esc(ui.bs)}"></label><label for="be">終了<input type="time" id="be" value="${esc(ui.be)}"></label><div class="w">${wsel('b',ui.bw)}</div>${rep?`<div class="w"><p class="sub" id="wl">曜日</p><div class="wds" role="group" aria-labelledby="wl">${[1,2,3,4,5,6,0].map(i=>`<button id="wd-${i}" data-a="wd" data-k="${i}" aria-pressed="${ui.wd.includes(i)}" aria-label="${W[i]}曜日">${W[i]}</button>`).join('')}</div></div><label for="rf">開始日<input type="date" id="rf" value="${esc(ui.rf)}"></label><label for="rt">終了月（末日まで）<select id="rt">${ms.map(m=>`<option value="${m}" ${m===ui.rt?'selected':''}>${ym(m)}</option>`).join('')}</select></label>`:''}</div>${rep?`<label class="ck" for="keep"><input type="checkbox" id="keep" ${ui.keep?'checked':''}><span>登録済みの日は変更しない</span></label>`:''}
+<section class="side"><h2>シフトを入力</h2>${seg([['pick','日付を選ぶ'],['rep','曜日で繰り返す']],ui.bm,'bm')}<div class="form"><label class="w" for="bu">従業員<select id="bu">${opt(staff(),u.id)}</select></label><label for="bs">開始${tin('bs',ui.bs,'required')}</label><label for="be">終了${tin('be',ui.be)}</label><p class="w sub">終了は空欄でも登録できます。</p><div class="w">${wsel('b',ui.bw)}</div>${rep?`<div class="w"><p class="sub" id="wl">曜日</p><div class="wds" role="group" aria-labelledby="wl">${[1,2,3,4,5,6,0].map(i=>`<button id="wd-${i}" data-a="wd" data-k="${i}" aria-pressed="${ui.wd.includes(i)}" aria-label="${W[i]}曜日">${W[i]}</button>`).join('')}</div></div><label for="rf">開始日<input type="date" id="rf" value="${esc(ui.rf)}"></label><label for="rt">終了月（末日まで）<select id="rt">${ms.map(m=>`<option value="${m}" ${m===ui.rt?'selected':''}>${ym(m)}</option>`).join('')}</select></label>`:''}</div>${rep?`<label class="ck" for="keep"><input type="checkbox" id="keep" ${ui.keep?'checked':''}><span>登録済みの日は変更しない</span></label>`:''}
 ${rep&&ui.wd.length?`<p class="sub">黒い日付が対象です。押すとその日を外せます。${full.length?`<br>完全出勤不可の${full.length}日は登録しません。`:''}${kept.length?`<br>登録済みの${kept.length}日はそのまま残します。`:''}</p>`:''}
 ${soft.length?`<p class="msg warn">先約アリの日を含みます：${few(soft)}</p>`:''}${ov.length?`<p class="msg warn">登録済みのシフトを上書きします：${few(ov)}</p>`:''}
 <button id="bg" class="main" style="width:100%;margin-top:12px;min-height:52px" data-a="bulk" ${ds.length?'':'disabled'}>${ds.length?ds.length+'日分を登録':rep?ui.wd.length?'登録できる日がありません':'曜日を選択':'カレンダーで日付を選択'}</button>${ui.pick.length||(rep&&ui.wd.length)?'<button id="bc" style="width:100%;margin-top:8px" data-a="pickclear">選択を解除</button>':''}<button id="ds0" class="dl" data-a="since">〇日以降のシフトを全削除</button></section></div>`},
@@ -228,16 +232,16 @@ let tt,undo;const toast=(m,u,ms=6000)=>{undo=u;$('#toast').innerHTML=`<span>${es
 let onOk;const D=$('#dlg');
 function dlg(title,body,ok,{okT='保存',del,dis}={}){onOk=ok;D.dataset.day='';D.innerHTML=`<form><h2 id="dt">${title}</h2>${body}<p class="msg stop" id="err" role="alert" hidden></p><div class="end">${del?`<button type="button" class="del" data-a="dlgdel">${del}</button>`:''}<button type="button" data-a="close">${ok?'キャンセル':'閉じる'}</button>${ok?`<button class="main" ${dis?'disabled':''}>${okT}</button>`:''}</div></form>`;if(!D.open)D.showModal();rhint()}
 const done=(err,m)=>{if(err){$('#err').textContent=err;$('#err').hidden=false;return}D.close();save();draw();toast(m||'保存しました')};
-const v=id=>document.getElementById(id).value;
+const v=id=>document.getElementById(id).value,tv=id=>tm(v(id))||'';
 let onDel;
 /* 1人・1日の編集画面。シフト／出勤不可／打刻をタブで切り替える */
 const dtabs=(u,d,cur,pid)=>{const a=`data-u="${esc(u)}" data-d="${d}"`,ps=plist(u,d);return seg([['shift','シフト',a],['off','出勤不可',a],...(d<=today()?ps.length?ps.map(p=>[p.id,ps.length>1?'打刻 '+hm(p.i):'打刻',a]):[['new','打刻',a]]:[])],pid||cur,'dt')};
 function dShift(u,d){if(!can(u))return;D.dataset.d=d;const k=u+'|'+d,s=S.shifts[k],o=S.offs[k];onDel=()=>done(setShift(u,d,null),'シフトを削除しました');
-  dlg(`${esc(U(u).name)}さん ${md(d)}`,dtabs(u,d,'shift')+(o==='full'?'<p class="msg stop">✕ 完全出勤不可の日です。シフトは登録できません。</p>':o?'<p class="msg warn">△ 予定変更可能な先約があります。登録はできますが、本人に確認してください。</p>':'')+`<div class="form"><label for="ds">開始<input type="time" id="ds" value="${s?.s||'10:00'}" required></label><label for="de">終了<input type="time" id="de" value="${s?.e||'19:00'}" required></label></div>${wsel('d',wk(s))}`,()=>done(setShift(u,d,v('ds'),v('de'),readW('d'))),{del:s&&'シフトを削除',dis:o==='full'})}
+  dlg(`${esc(U(u).name)}さん ${md(d)}`,dtabs(u,d,'shift')+(o==='full'?'<p class="msg stop">✕ 完全出勤不可の日です。シフトは登録できません。</p>':o?'<p class="msg warn">△ 予定変更可能な先約があります。登録はできますが、本人に確認してください。</p>':'')+`<div class="form"><label for="ds">開始${tin('ds',s?.s||'10:00','required')}</label><label for="de">終了${tin('de',s?s.e:'19:00')}</label></div><p class="sub" style="margin-top:10px">終了は空欄でも登録できます。</p>${wsel('d',wk(s))}`,()=>done(setShift(u,d,tv('ds'),tv('de'),readW('d'))),{del:s&&'シフトを削除',dis:o==='full'})}
 function dOff(u,d,t=S.offs[u+'|'+d]||''){if(!can(u))return;const s=S.shifts[u+'|'+d];
   dlg(`${esc(U(u).name)}さん ${md(d)}`,dtabs(u,d,'off')+[['soft','△ '+OFF.soft.l],['full','✕ '+OFF.full.l],['','登録なし']].map(([k,l])=>`<button type="button" class="big" id="o-${k}" data-a="offsel" data-k="${k}" data-u="${esc(u)}" data-d="${d}" aria-pressed="${k===t}">${l}</button>`).join('')+(s?t==='full'?`<p class="msg stop">この日はシフト ${rng(s)} があります。保存するとシフトを削除します。</p>`:`<p class="msg">この日のシフト：${rng(s)}</p>`:''),()=>done(setOff(u,d,t)))}
 function dPunch(p,u,d,tab){u=p?p.u:u;if(!can(u))return;onDel=()=>{S.punches=S.punches.filter(x=>x!==p);log('punch',`${U(u).name}さんの ${md(p.d)} の打刻 ${hm(p.i)}–${p.o?hm(p.o):'勤務中'} を削除`);done(null,'打刻を削除しました')};
-  dlg(tab?`${esc(U(u).name)}さん ${md(d)}`:`打刻の${p?'修正':'追加'}`,(tab?dtabs(u,d,'new',p?.id):'')+`<div class="form">${tab?'':p||!boss()?`<p class="w"><b>${esc(U(u).name)}</b></p>`:`<label class="w" for="pu">従業員<select id="pu">${staff().map(x=>`<option value="${esc(x.id)}" ${x.id===u?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`}<label class="w" for="pd">日付<input type="date" id="pd" value="${p?p.d:d}" max="${today()}" required></label><label for="pi">出勤<input type="time" id="pi" value="${p?p.i:''}" required></label><label for="po">退勤<input type="time" id="po" value="${p?.o||''}"></label></div>${wsel('d',wk(p||S.shifts[u+'|'+d]))}<p class="sub" style="margin-top:10px">勤務中なら退勤は空欄にします（今日のみ）。</p>`,()=>done(setPunch(p?.id,document.getElementById('pu')?.value||u,v('pd'),v('pi'),v('po'),readW('d'))),{del:p&&'打刻を削除'})}
+  dlg(tab?`${esc(U(u).name)}さん ${md(d)}`:`打刻の${p?'修正':'追加'}`,(tab?dtabs(u,d,'new',p?.id):'')+`<div class="form">${tab?'':p||!boss()?`<p class="w"><b>${esc(U(u).name)}</b></p>`:`<label class="w" for="pu">従業員<select id="pu">${staff().map(x=>`<option value="${esc(x.id)}" ${x.id===u?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`}<label class="w" for="pd">日付<input type="date" id="pd" value="${p?p.d:d}" max="${today()}" required></label><label for="pi">出勤${tin('pi',p?p.i:'','required')}</label><label for="po">退勤${tin('po',p?.o||'')}</label></div>${wsel('d',wk(p||S.shifts[u+'|'+d]))}<p class="sub" style="margin-top:10px">勤務中なら退勤は空欄にします（今日のみ）。</p>`,()=>done(setPunch(p?.id,document.getElementById('pu')?.value||u,v('pd'),tv('pi'),tv('po'),readW('d'))),{del:p&&'打刻を削除'})}
 const shint=()=>{const h=$('#xh');if(!h)return;const d=v('xd'),ks=d?since(v('xu'),d):[],t=today(),p=ks.filter(k=>k.split('|')[1]<t).length,g=k=>md(k.split('|')[1]);
   h.textContent=!d?'日付を入れてください。':!ks.length?'この日以降のシフトはありません。':`${g(ks[0])}から${g(ks.at(-1))}までのシフト ${ks.length}件を削除します。${p?`過ぎたシフト${p}件も含みます。`:''}`;h.className=ks.length?'msg stop':'sub';D.querySelector('.main').disabled=!ks.length};
 function dSince(){if(!boss())return;dlg('〇日以降のシフトを全削除',`<div class="form"><label class="w" for="xu">従業員<select id="xu">${opt(staff(),ui.bu)}<option value="">全員</option></select></label><label class="w" for="xd">この日以降（この日も含む）<input type="date" id="xd" value="${today()}" required></label></div><p id="xh" aria-live="polite"></p><p class="sub">先約アリ・出勤不可・予定・打刻は消えません。</p>`,()=>{const u=v('xu'),d=v('xd'),n=since(u,d).length,un=delSince(u,d);if(!un)return;D.close();save();draw();toast(`シフト ${n}件を削除しました`,un,15000)},{okT:'削除する'});shint()}
@@ -265,7 +269,7 @@ function rhint(){const s=$('#er');if(!s)return;const d=$('#ed').value||today(),n
   if(rep){const l=rdates(d,rep,em.value,gi).length;$('#eh').textContent=l?`${rlab(rep==='w'?'w':'m',d,0,gi)}、${ym(em.value)}まで全${l}回。${rep!=='w'&&n>28?`${n}日がない月は月末に入ります。`:''}`:'終了月は予定の日付以降にしてください。'}}
 const readC=()=>{const c=D.querySelector('.ec [aria-pressed=true]')?.dataset.c;return c?+c:undefined};
 function dEvent(x,d,mine){if(x&&!can(x.u))return;onDel=()=>done(setSeries(x,null,'','',ALL()),'予定を削除しました');
-  dlg(x?'予定の編集':mine?'自分の予定を入力':'予定の追加',(mine||(!x&&boss())?mtabs('ev',d):'')+(boss()&&x?.g?`<p class="sub" style="margin:8px 0">${rlab(x.gr,x.d,x.gd,x.gi)}の繰り返し予定です。</p><div class="wsel" role="radiogroup" aria-label="変更する範囲">${[['one','この予定だけ'],['all','これ以降すべて']].map(([k,t])=>`<label for="ds${k}"><input class="sr" type="radio" name="dsc" id="ds${k}" ${k==='one'?'checked':''}><span>${t}</span></label>`).join('')}</div>`:'')+`<div class="form"><label for="et" class="w">予定名<input id="et" maxlength="40" value="${esc(x?.t)}" required></label><label class="w" for="ed">日付<input type="date" id="ed" value="${x?.d||d}" required></label>${boss()?`<label class="w" for="eu">誰の予定<select id="eu"><option value="all">全員</option>${S.users.filter(y=>y.active||y.id===x?.u).map(y=>`<option value="${esc(y.id)}" ${y.id===x?.u?'selected':''}>${esc(y.name)}</option>`).join('')}</select></label>`:''}<label for="es">開始<input type="time" id="es" value="${x?.s||''}"></label><label for="ee">終了<input type="time" id="ee" value="${x?.e||''}"></label></div><p class="sub">時刻を空欄にすると終日の予定になります。</p>${boss()?`<p class="sub" id="ecl" style="margin-top:14px">帯の色</p><div class="sw ec" role="group" aria-labelledby="ecl"><button type="button" class="au" data-a="col" data-c="" aria-pressed="${x?.c==null}">自動</button>${COLORS.map((_,i)=>`<button type="button" style="--c:var(--p${i})" data-a="col" data-c="${i}" aria-label="色${i+1}" aria-pressed="${x?.c===i}"></button>`).join('')}</div>`:''}${boss()&&!x?.g?`<div class="form"><label for="er">繰り返し<select id="er"><option value="">なし</option><option value="w"></option><option value="m"></option><option value="n"></option><option value="y"></option></select></label><label for="en" id="enw">間隔<select id="en">${Array.from({length:10},(_,i)=>`<option value="${i+2}" ${i===1?'selected':''}>${i+2}か月ごと</option>`).join('')}</select></label><label for="em" id="emw">終了月<select id="em"></select></label></div><p class="sub" id="eh" aria-live="polite"></p>`:''}`,()=>done(setSeries(x,{t:v('et').trim(),d:v('ed'),u:$('#eu')?.value||ui.me,s:v('es'),e:v('ee'),c:readC()},$('#er')?.value,$('#em')?.value,ALL(),$('#en')?.value)),{del:x&&'予定を削除'})}
+  dlg(x?'予定の編集':mine?'自分の予定を入力':'予定の追加',(mine||(!x&&boss())?mtabs('ev',d):'')+(boss()&&x?.g?`<p class="sub" style="margin:8px 0">${rlab(x.gr,x.d,x.gd,x.gi)}の繰り返し予定です。</p><div class="wsel" role="radiogroup" aria-label="変更する範囲">${[['one','この予定だけ'],['all','これ以降すべて']].map(([k,t])=>`<label for="ds${k}"><input class="sr" type="radio" name="dsc" id="ds${k}" ${k==='one'?'checked':''}><span>${t}</span></label>`).join('')}</div>`:'')+`<div class="form"><label for="et" class="w">予定名<input id="et" maxlength="40" value="${esc(x?.t)}" required></label><label class="w" for="ed">日付<input type="date" id="ed" value="${x?.d||d}" required></label>${boss()?`<label class="w" for="eu">誰の予定<select id="eu"><option value="all">全員</option>${S.users.filter(y=>y.active||y.id===x?.u).map(y=>`<option value="${esc(y.id)}" ${y.id===x?.u?'selected':''}>${esc(y.name)}</option>`).join('')}</select></label>`:''}<label for="es">開始${tin('es',x?.s||'')}</label><label for="ee">終了${tin('ee',x?.e||'')}</label></div><p class="sub">終了は空欄でも登録できます。開始も空欄にすると終日の予定になります。</p>${boss()?`<p class="sub" id="ecl" style="margin-top:14px">帯の色</p><div class="sw ec" role="group" aria-labelledby="ecl"><button type="button" class="au" data-a="col" data-c="" aria-pressed="${x?.c==null}">自動</button>${COLORS.map((_,i)=>`<button type="button" style="--c:var(--p${i})" data-a="col" data-c="${i}" aria-label="色${i+1}" aria-pressed="${x?.c===i}"></button>`).join('')}</div>`:''}${boss()&&!x?.g?`<div class="form"><label for="er">繰り返し<select id="er"><option value="">なし</option><option value="w"></option><option value="m"></option><option value="n"></option><option value="y"></option></select></label><label for="en" id="enw">間隔<select id="en">${Array.from({length:10},(_,i)=>`<option value="${i+2}" ${i===1?'selected':''}>${i+2}か月ごと</option>`).join('')}</select></label><label for="em" id="emw">終了月<select id="em"></select></label></div><p class="sub" id="eh" aria-live="polite"></p>`:''}`,()=>done(setSeries(x,{t:v('et').trim(),d:v('ed'),u:$('#eu')?.value||ui.me,s:tv('es'),e:tv('ee'),c:readC()},$('#er')?.value,$('#em')?.value,ALL(),$('#en')?.value)),{del:x&&'予定を削除'})}
 const dSkin=()=>dlg('配色を選ぶ',`<div class="skins">${SKIN.map(x=>`<button type="button" id="sk-${x.k}" data-a="setskin" data-k="${x.k}" aria-pressed="${x===skin()}"><i style="background:linear-gradient(90deg,${x.sw.map((c,i)=>`${c} ${i/x.sw.length*100}% ${(i+1)/x.sw.length*100}%`).join(',')})"></i><span>${x.t.replace(/・/g,'・<wbr>')}</span></button>`).join('')}</div>`);
 const A={
 me:()=>dMe(),logout:()=>{why='';out()},
@@ -281,9 +285,9 @@ bm:b=>{ui.bm=b.dataset.k;ui.pick=[];ui.ex=[];draw()},
 wd:b=>{const k=+b.dataset.k;ui.wd=ui.wd.includes(k)?ui.wd.filter(x=>x!==k):[...ui.wd,k];draw()},
 since:dSince,
 pickclear:()=>{ui.pick=[];ui.wd=[];ui.ex=[];draw()},
-bulk:()=>{if(!boss())return;if(!ui.bs||!ui.be||ui.bs>=ui.be)return toast('終了は開始より後の時刻にしてください');
-  const{ds}=targets(),rep=ui.bm==='rep',u=ui.bu,k=d=>u+'|'+d,old=ds.map(d=>S.shifts[k(d)]),t=rng({s:ui.bs,e:ui.be}),nm=U(u).name;if(!ds.length)return;
-  for(const d of ds)S.shifts[k(d)]={s:ui.bs,e:ui.be,w:ui.bw,by:ui.me};
+bulk:()=>{if(!boss())return;const bs=tm(ui.bs),be=tm(ui.be);if(bs===null||be===null)return toast(TMNG);if(!bs)return toast('開始時刻を入れてください');if(be&&bs>=be)return toast('終了は開始より後の時刻にしてください');
+  const{ds}=targets(),rep=ui.bm==='rep',u=ui.bu,k=d=>u+'|'+d,old=ds.map(d=>S.shifts[k(d)]),t=rng({s:bs,e:be}),nm=U(u).name;if(!ds.length)return;
+  for(const d of ds)S.shifts[k(d)]={s:bs,e:be,w:ui.bw,by:ui.me};
   const span=rep?`毎週${wds()}、${md(ds[0])}から${ym(ui.rt)}まで`:few(ds);
   log('shift',`${nm}さんのシフト ${ds.length}日分を ${t} ${WL[ui.bw]} で登録：${span}`);
   const L=S.logs[0];ui.pick=[];ui.wd=[];ui.ex=[];save();draw();
@@ -318,7 +322,12 @@ const outside=e=>{const b=D.getBoundingClientRect();return e.target===D&&(e.clie
 D.addEventListener('pointerdown',e=>downOut=outside(e));D.addEventListener('click',e=>{if(downOut&&outside(e))D.close();downOut=false});
 D.addEventListener('submit',e=>{e.preventDefault();onOk?.()});
 document.addEventListener('input',()=>{rhint();mhint();shint()});
-$('#app').addEventListener('change',e=>{const i=e.target.id;if(e.target.name==='bw'){ui.bw=e.target.value;return}if(!['bu','bs','be','fu','fa','rf','rt','keep'].includes(i))return;ui[i]=i==='fa'||i==='keep'?e.target.checked:e.target.value;if(i==='bu')ui.pick=[];if(i==='bu'||i==='rf'||i==='rt')ui.ex=[];if(i!=='bs'&&i!=='be')draw()});
+/* 時刻欄：4けた打つとその場で 11:30 の形に、3けた以下は欄を離れたときに直す */
+const tfix=(i,end)=>{const x=tm(i.value);if(x&&(end||/^[\d０-９]{4}$/.test(i.value)))i.value=x;i.setCustomValidity(x===null?TMNG:'');if(i.id==='bs'||i.id==='be')ui[i.id]=i.value},istm=e=>e.target.classList?.contains('tm');
+document.addEventListener('input',e=>{if(istm(e)&&!e.isComposing)tfix(e.target)});
+document.addEventListener('focusout',e=>{if(istm(e))tfix(e.target,true)});
+document.addEventListener('focusin',e=>{if(istm(e)){const i=e.target;setTimeout(()=>document.activeElement===i&&i.select())}});
+$('#app').addEventListener('change',e=>{const i=e.target.id;if(e.target.name==='bw'){ui.bw=e.target.value;return}if(!['bu','fu','fa','rf','rt','keep'].includes(i))return;ui[i]=i==='fa'||i==='keep'?e.target.checked:e.target.value;if(i==='bu')ui.pick=[];if(i==='bu'||i==='rf'||i==='rt')ui.ex=[];draw()});
 addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(V[h]&&h!==ui.tab){ui.tab=h;draw()}});
 let cur=today(),lastM='';
 const tick=()=>{if(document.hidden||!ready)return;const n=now();if(n.d!==cur){if(ui.day===cur)ui.day=n.d;if(ui.month===cur.slice(0,7))ui.month=n.d.slice(0,7);cur=n.d;sweep();draw()}if(n.h!==lastM){lastM=n.h;if($('#clock'))$('#clock').textContent=n.h;document.querySelectorAll('[data-pe]').forEach(x=>x.classList.toggle('past',x.dataset.pe<=n.h))}};
