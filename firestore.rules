@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // ログイン中の人 → 社内の利用者（logins）→ 権限と利用状態（users）
+    function who() { return get(/databases/$(db)/documents/logins/$(request.auth.uid)).data.user; }
+    function usr() { return get(/databases/$(db)/documents/users/$(who())).data; }
+    function ok() { return request.auth != null && exists(/databases/$(db)/documents/logins/$(request.auth.uid)) && usr().active == true; }
+    function boss() { return ok() && usr().role == 'owner'; }
+    // 最初の代表の登録。利用者 u1 がまだいないときに一度だけ通る
+    function first() { return request.auth != null && request.auth.token.email == 'daihyo@lowgoincoffice.firebaseapp.com' && !exists(/databases/$(db)/documents/users/u1); }
+
+    match /ids/{id} {
+      allow get: if true; // ログイン前に、ログインIDからログイン用の内部名を引くため
+      allow list: if boss();
+      allow write: if boss() || (first() && id == 'daihyo');
+    }
+    match /logins/{a} {
+      allow get: if request.auth != null && request.auth.uid == a;
+      allow read, write: if boss();
+      allow create: if first() && a == request.auth.uid && request.resource.data.user == 'u1';
+    }
+    match /users/{u} {
+      allow read: if ok();
+      allow create, update: if boss();
+      allow create: if first() && u == 'u1' && request.resource.data.role == 'owner';
+    }
+    // 1人1か月で1件。文書名は「利用者_年-月」。従業員が書けるのは自分の分だけ
+    match /months/{m} {
+      allow read: if ok();
+      allow create, update: if (boss() || (ok() && usr().role == 'staff' && m.matches(who() + '_[0-9]{4}-[0-9]{2}')))
+        && request.resource.data.keys().hasOnly(['shifts', 'offs', 'punches', 'ev']);
+    }
+    match /logs/{l} {
+      allow read: if boss();
+      allow create: if ok() && request.resource.data.by == who() && request.resource.data.name == usr().name;
+      allow delete: if ok() && resource.data.by == who() && request.time.toMillis() - resource.data.at < 120000; // 「取り消す」用
+    }
+  }
+}
