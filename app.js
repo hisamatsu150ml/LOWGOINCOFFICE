@@ -172,11 +172,11 @@ const col=u=>`style="${cvar(u.color)}"`,short=x=>rng(x).replace(/:00/g,'');
 const seg=(l,cur,a)=>`<div class="seg">${l.map(([k,t,x=''])=>`<button type="button" id="${a}-${k}" data-a="${a}" data-k="${k}" ${x} aria-pressed="${k===cur}">${t}</button>`).join('')}</div>`;
 /* 過ぎたシフト（今日は終了時刻を過ぎたもの。終了なしは翌日から）は薄く、これからのシフトは濃く出す */
 const gone=(d,s)=>d<today()||(d===today()&&!!s.e&&s.e<=now().h);
-function chips(u,d){ // 1人につき必ず1段。予定がない日は空の段を置き、縦の位置をそろえる
+function chips(u,d){ // シフト・出勤不可・勤務中のどれもない人は出さない
   const k=u.id+'|'+d,s=S.shifts[k],o=S.offs[k],w=d===today()&&openP(u.id),nm=`<span class="nm1">${esc(u.name)}</span>`;
-  if(s||w)return`<span ${s?.e&&d===today()&&!w?`data-pe="${s.e}"`:''} ${s&&boss()?`data-mv="${esc(k)}"`:''} class="chip ${!w&&gone(d,s)?'past':''} ${wk(w||s)==='h'?'h':''} ${w?'now':''}" ${col(u)}>${nm}<span class="t num">${s?short(s):'勤務中'}</span><span class="sr">${wl(w||s)}</span>${o?`<span title="${OFF[o].l}">${OFF[o].m}</span>`:''}</span>`;
-  if(o)return`<span class="chip ${o==='full'?'f':'o'}" ${col(u)}><b>${OFF[o].m}</b>${nm}<span class="t">${o==='full'?'不可':'先約'}</span></span>`;
-  return'<span class="chip"></span>'}
+  if(s||w)return`<span ${s?.e&&d===today()&&!w?`data-pe="${s.e}"`:''} ${s&&boss()?`data-mv="${esc(k)}"`:''} class="chip ${!w&&gone(d,s)?'past':''} ${wk(w||s)==='h'?'h':''} ${w?'now':''} ${w||o?'fl':''}" ${col(u)}>${nm}${s?`<span class="t num">${short(s)}</span>`:''}${w?'<span class="t st">勤務中</span>':''}<span class="sr">${wl(w||s)}</span>${o?`<span title="${OFF[o].l}">${OFF[o].m}</span>`:''}</span>`;
+  if(o)return`<span class="chip fl ${o==='full'?'f':'o'}" ${col(u)}><b>${OFF[o].m}</b>${nm}<span class="t st">${OFF[o].s}</span></span>`;
+  return''}
 /* 予定の帯の色：c は配色テーマの色番号（0〜10）。なければ予定の持ち主の色を薄く敷く */
 const ecol=x=>x.c==null?col(eu(x)):`style="--c:var(--p${x.c});--ct:var(--t${x.c});--k:var(--k${x.c})"`;
 const evc=x=>`<span class="ev ${x.c==null?'':'pc'}" ${ecol(x)}>${esc(x.t)}<span class="t num"> ${x.s?hm(x.s).replace(':00','')+'〜':''}</span></span>`;
@@ -188,8 +188,6 @@ function grid(users,a,sel,cls='',f){
   let h=`<div class="cal ${cls}">`+[...W].map((w,i)=>`<div class="dow s${i}">${w}</div>`).join('');
   for(let i=0;i<n;i++){const d=add(st,i);h+=`<button id="${a}-${d}" class="day s${dow(d)} ${hol(d)?'hd':''} ${d.slice(0,7)!==ui.month?'x':''} ${d===today()?'today':''}" data-a="${a}" data-d="${d}" aria-pressed="${sel(d)}"><span class="dh"><span class="dn">${+d.slice(8)}</span>${wxH(d)}</span>${d.slice(0,7)!==ui.month?'':`${hw[Math.floor(i/7)]?`<span class="hn">${hol(d)}</span>`:''}<span class="ppl">${users.map(u=>chips(u,d)).join('')}</span>${(by[d]||[]).map(evc).join('')}`}</button>`}
   return h+'</div>'}
-/* 外部の段は、表示中の月にシフトか出勤不可があるときだけ置く（空の段を増やさない） */
-const hasM=u=>[S.shifts,S.offs].some(o=>Object.keys(o).some(k=>k.startsWith(u+'|'+ui.month)));
 const mbar=()=>`<div class="bar"><h2 class="num">${+ui.month.slice(5)}月<small>${ui.month.slice(0,4)}</small></h2><button id="mt" data-a="mon" data-n="0">今月</button><button id="mp" class="rd" data-a="mon" data-n="-1" aria-label="前の月">${I(P.l)}</button><button id="mn" class="rd" data-a="mon" data-n="1" aria-label="次の月">${I(P.r)}</button></div>`;
 const legend=()=>`<p class="leg sub"><span><i class="wm o"></i>出社</span><span><i class="wm h"></i>在宅</span><span>薄い帯は過ぎたシフト</span><span class="lv">勤務中</span><span>△ 予定変更可能な先約アリ</span><span>✕ 完全出勤不可</span></p>`;
 /* 勤務時間：出勤から退勤までの長さ。同じ日に打刻が2つ以上あるときは、その日の合計も出す（勤務中の間は出さない） */
@@ -220,7 +218,7 @@ const V={
 calendar(){const p=openP(ui.me),n=jst();return`<div class="in hero"><div><p class="sub num" style="font-size:16px">${+n.d.slice(5,7)}月${+n.d.slice(8)}日（${W[dow(n.d)]}）</p><p id="clock" class="clock num">${n.h}</p></div>
 <ul class="who" aria-label="今いる人">${act().map(u=>{const q=openP(u.id),l=plist(u.id,n.d).at(-1),s=S.shifts[u.id+'|'+n.d];return`<li><span class="av ${q?'now '+wk(q):''}" ${col(u)}>${esc([...u.name][0])}</span><span><b>${esc(u.name)}</b><br><span class="sub">${q?`${wl(q)} <span class="num">${hm(q.i)}〜</span>`:l?`退勤 <span class="num">${hm(l.o)}</span>`:s?`予定 <span class="num">${short(s)}</span>`:u.role==='staff'?'予定なし':'未出勤'}</span></span></li>`}).join('')}</ul>
 ${boss()?`<div class="cta"><button id="evt" class="main" data-a="ev" data-d="${n.d}">予定を追加</button><button id="tosh" data-a="tosh">シフトを入力</button></div>`:''}${p?`<div class="pb on"><button id="punch" class="out" data-a="punch">${I(P.exit)}<span>退勤する</span></button>${seg([['o','出社'],['h','在宅']],wk(p),'pw')}</div>`:`<div class="pb"><button id="punch" data-a="punch" data-w="o">${I(P.off)}<span><b>出社</b>で出勤</span></button><button id="punchh" data-a="punch" data-w="h">${I(P.home)}<span><b>在宅</b>で出勤</span></button></div>`}</div>
-<div class="in sec">${mbar()}${grid(staff().filter(u=>u.role==='staff'||hasM(u.id)),'day',d=>d===ui.day)}${legend()}${boss()?'<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。シフトはドラッグで別の日へ移せます（スマホは長押ししてから動かします）。</p>':`<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。${can(ui.me)?'＋から自分の予定や出勤できない日を入力できます。':''}</p>`}<p class="sub" style="margin-top:4px;font-size:13px">船橋市 12時ごろの天気、9日先ごろまで。予報データ：<a href="https://api.met.no/">MET Norway</a>（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>）。先の日ほど外れやすくなります。</p></div></div>`},
+<div class="in sec">${mbar()}${grid(act(),'day',d=>d===ui.day)}${legend()}${boss()?'<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。シフトはドラッグで別の日へ移せます（スマホは長押ししてから動かします）。</p>':`<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。${can(ui.me)?'＋から自分の予定や出勤できない日を入力できます。':''}</p>`}<p class="sub" style="margin-top:4px;font-size:13px">船橋市 12時ごろの天気、9日先ごろまで。予報データ：<a href="https://api.met.no/">MET Norway</a>（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>）。先の日ほど外れやすくなります。</p></div></div>`},
 mypage(){const ps=S.punches.filter(p=>p.u===ui.me&&p.d.startsWith(ui.month)).sort((a,b)=>a.d+a.i<b.d+b.i?1:-1),l=ps.map(prow).join('')||'<li class="sub">この月の打刻はありません</li>';
   const add=can(ui.me)?`<button id="np" class="rd" data-a="npunch" data-u="${esc(ui.me)}" data-d="${today()}" aria-label="打刻を追加">${I(P.add)}</button>`:'';
   if(me().role!=='staff')return`<div class="in sec"><div class="nar">${mbar()}<div class="hd"><h2>自分の打刻</h2>${add}</div><ul class="rows">${l}</ul>${add?'':'<p class="sub" style="margin-top:8px;font-size:13px">修正が必要なときは、代表に連絡してください。</p>'}</div></div>`; // 代表と外部は一覧だけ。外部は見るだけ
