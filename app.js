@@ -45,9 +45,10 @@ let ui={skin:'sand',me:'',tab:'calendar',month:today().slice(0,7),day:today(),bu
 try{Object.assign(ui,JSON.parse(localStorage.getItem('lowgo-office-ui')))}catch{}
 
 const U=id=>S.users.find(u=>u.id===id),act=()=>S.users.filter(u=>u.active),
-/* シフト・出勤不可・打刻の対象は従業員だけ。代表は「予定」のみ持つ */
-staff=()=>act().filter(u=>u.role==='staff'),me=()=>U(ui.me);
-const boss=()=>me().role==='owner',can=u=>boss()||u===ui.me;
+/* 権限：代表（すべて）／従業員（自分の入力）／外部（出退勤ボタンと閲覧だけ）。シフトと出勤不可の対象は代表以外、打刻は全員 */
+staff=()=>act().filter(u=>u.role!=='owner'),me=()=>U(ui.me);
+const RL={owner:'代表',staff:'従業員',ext:'外部'};
+const boss=()=>me().role==='owner',can=u=>boss()||(u===ui.me&&me().role==='staff');
 const hm=t=>t.replace(/^0/,''),rng=x=>hm(x.s)+(x.e?'–'+hm(x.e):'〜'); // 終了なしは「10:00〜」
 /* 時刻の入力。1130、930、9、11:30、11時30分、全角のどれでも HH:MM に直す。空欄は ''、読めないときは null */
 const tm=x=>{x=x.normalize('NFKC').replace(/\s/g,'').replace('半','30分');if(!x)return'';
@@ -64,7 +65,7 @@ const eu=x=>x.u==='all'?{name:'全員',color:'var(--all)'}:U(x.u),et=x=>x.s?rng(
 /* ---- ルール（画面側だけでなくここでも権限を確認する） ---- */
 function sweep(){let n=0;for(const p of S.punches)if(!p.o&&p.d<today()){p.o='23:59';p.auto=true;n++}if(n)save();return n}
 function setShift(u,d,s,e,w){
-  if(!can(u)||U(u).role!=='staff')return'権限がありません';
+  if(!can(u)||U(u).role==='owner')return'権限がありません';
   const k=u+'|'+d,old=S.shifts[k];
   if(s===null){if(old){delete S.shifts[k];log('shift',`${U(u).name}さんの ${md(d)} のシフト ${rng(old)} を削除`)}return}
   if(S.offs[k]==='full')return'完全出勤不可の日には登録できません';
@@ -75,7 +76,7 @@ function setShift(u,d,s,e,w){
 /* 代表だけ：d 以降のシフトをまとめて消す。u が空なら従業員全員 */
 const since=(u,d)=>Object.keys(S.shifts).filter(k=>{const[a,b]=k.split('|');return b>=d&&(u?a===u:staff().some(x=>x.id===a))}).sort((a,b)=>a.split('|')[1]<b.split('|')[1]?-1:1);
 function delSince(u,d){if(!boss())return;const ks=since(u,d),old=ks.map(k=>[k,S.shifts[k]]);if(!ks.length)return;ks.forEach(k=>delete S.shifts[k]);
-  log('shift',`${u?U(u).name+'さん':'従業員全員'}の ${md(d)} 以降のシフト ${ks.length}件をまとめて削除`);const L=S.logs[0].id;
+  log('shift',`${u?U(u).name+'さん':'全員'}の ${md(d)} 以降のシフト ${ks.length}件をまとめて削除`);const L=S.logs[0].id;
   return()=>{for(const[k,x]of old)S.shifts[k]||=x;S.logs=S.logs.filter(x=>x.id!==L)}}
 /* 代表だけ：シフトを別の日へ移す。移動先に同じ人のシフトがあれば入れ替える */
 function canMove(k,d){const[u,f]=k.split('|');return boss()&&S.shifts[k]&&d!==f&&S.offs[u+'|'+d]!=='full'}
@@ -96,7 +97,7 @@ function targets(){
 const few=l=>l.slice(0,4).map(md).join('、')+(l.length>4?` ほか${l.length-4}日`:'');
 const ym=m=>`${+m.slice(0,4)}年${+m.slice(5)}月`,wds=()=>[1,2,3,4,5,6,0].filter(i=>ui.wd.includes(i)).map(i=>W[i]).join('・');
 function setOff(u,d,t){
-  if(!can(u)||U(u).role!=='staff')return'権限がありません';
+  if(!can(u)||U(u).role==='owner')return'権限がありません';
   const k=u+'|'+d;if(S.offs[k]===t||(!t&&!S.offs[k]))return;
   if(t==='full'&&S.shifts[k])setShift(u,d,null);
   if(t)S.offs[k]=t;else delete S.offs[k];
@@ -115,7 +116,7 @@ function setEvent(x,q){ // q が null なら削除。従業員は自分の予定
 /* 期間でまとめて先約アリ／出勤不可を登録。シフトの有無は問わない（出勤不可はその日のシフトを消す） */
 const span=(a,b)=>{const o=[];for(let d=a;d<=b&&o.length<=100;d=add(d,1))o.push(d);return o};
 function setOffs(u,a,b,t){
-  if(!can(u)||U(u).role!=='staff')return'権限がありません';
+  if(!can(u)||U(u).role==='owner')return'権限がありません';
   if(!a||!b||b<a)return'終了日は開始日以降にしてください';
   const ds=span(a,b);if(ds.length>93)return'一度に登録できるのは3か月分までです';
   if(ds.length===1)return setOff(u,a,t);
@@ -141,13 +142,13 @@ function setSeries(x,q,rep,end,all,every){
   for(const d of ds.slice(1))S.events.push({...base,id:uid(),d});
   log('event',`繰り返し予定「${f.t}（${eu(f).name}）」を登録：${rlab(rep,f.d,0,gi)} ${et(f)}、${md(f.d)}から${ym(end)}まで ${ds.length}回`)}
 let lastP=0;const twice=()=>Date.now()-lastP<800; // 二度押しで出勤直後に退勤などが記録されるのを防ぐ
-function punch(b){if(boss()||twice())return;lastP=Date.now();const w=b.dataset.w;sweep();const n=jst(),p=openP(ui.me);
+function punch(b){if(twice())return;lastP=Date.now();const w=b.dataset.w;sweep();const n=jst(),p=openP(ui.me);
   if(p){p.o=n.h;toast(`${hm(n.h)} に退勤しました`,()=>{p.o=null})}
   else{const q={id:uid(),u:ui.me,d:n.d,i:n.h,o:null,w};S.punches.push(q);toast(`${hm(n.h)} に出勤しました（${WL[w]}）`,()=>{S.punches=S.punches.filter(x=>x!==q)})}
   save();draw()}
 function setWork(w){const p=openP(ui.me);if(!p||wk(p)===w||twice())return;p.w=w;log('punch',`${me().name}さんの ${md(p.d)} の打刻を ${WL[w]} に変更`);save();draw();toast(`${WL[w]}に変更しました`)}
 function setPunch(id,u,d,i,o,w){
-  if(!can(u)||U(u).role!=='staff')return'権限がありません';const n=jst();
+  if(!can(u))return'権限がありません';const n=jst();
   if(!d||!i)return'日付と出勤時刻を入れてください';
   if(d>n.d||(d===n.d&&(i>n.h||o>n.h)))return'未来の時刻は登録できません';
   if(!o&&d<n.d)return'過去の日は退勤時刻が必要です';
@@ -187,6 +188,8 @@ function grid(users,a,sel,cls='',f){
   let h=`<div class="cal ${cls}">`+[...W].map((w,i)=>`<div class="dow s${i}">${w}</div>`).join('');
   for(let i=0;i<n;i++){const d=add(st,i);h+=`<button id="${a}-${d}" class="day s${dow(d)} ${hol(d)?'hd':''} ${d.slice(0,7)!==ui.month?'x':''} ${d===today()?'today':''}" data-a="${a}" data-d="${d}" aria-pressed="${sel(d)}"><span class="dh"><span class="dn">${+d.slice(8)}</span>${wxH(d)}</span>${d.slice(0,7)!==ui.month?'':`${hw[Math.floor(i/7)]?`<span class="hn">${hol(d)}</span>`:''}<span class="ppl">${users.map(u=>chips(u,d)).join('')}</span>${(by[d]||[]).map(evc).join('')}`}</button>`}
   return h+'</div>'}
+/* 外部の段は、表示中の月にシフトか出勤不可があるときだけ置く（空の段を増やさない） */
+const hasM=u=>[S.shifts,S.offs].some(o=>Object.keys(o).some(k=>k.startsWith(u+'|'+ui.month)));
 const mbar=()=>`<div class="bar"><h2 class="num">${+ui.month.slice(5)}月<small>${ui.month.slice(0,4)}</small></h2><button id="mt" data-a="mon" data-n="0">今月</button><button id="mp" class="rd" data-a="mon" data-n="-1" aria-label="前の月">${I(P.l)}</button><button id="mn" class="rd" data-a="mon" data-n="1" aria-label="次の月">${I(P.r)}</button></div>`;
 const legend=()=>`<p class="leg sub"><span><i class="wm o"></i>出社</span><span><i class="wm h"></i>在宅</span><span>薄い帯は過ぎたシフト</span><span class="lv">勤務中</span><span>△ 予定変更可能な先約アリ</span><span>✕ 完全出勤不可</span></p>`;
 const pt=p=>`<span class="num">${hm(p.i)}–${p.o?hm(p.o):'勤務中'}</span> ${wl(p)}${p.auto?' <span class="tag a">自動退勤</span>':p.fix?' <span class="tag">修正済み</span>':''}`;
@@ -196,34 +199,34 @@ function person(u,d){
   return line(can(u.id),`id="eshift-${esc(u.id)}-${d}" data-a="eshift" data-u="${esc(u.id)}" data-d="${d}"`,`${dot(u,(d===today()&&openP(u.id))||s||ps.at(-1))}<b>${esc(u.name)}</b><span class="r">${s?`<span class="num">${rng(s)}</span> ${wl(s)}`:o?'':'<span class="sub">シフトなし</span>'}${o?`<span class="sub">${s?'<br>':''}${OFF[o].m} ${OFF[o].l}</span>`:''}${ps.map(p=>`<br><span class="sub">打刻 ${pt(p)}</span>`).join('')}</span>`)}
 const prow=p=>`<li>${line(true,`id="ep-${p.id}" data-a="epunch" data-id="${p.id}"`,`${ui.tab==='admin'?`${dot(U(p.u),p)}<b>${esc(U(p.u).name)}</b>`:''}<span class="num">${md(p.d)}</span><span class="r">${pt(p)}</span>`)}</li>`;
 const lrow=l=>{const t=jst(l.at);return`<li>${esc(l.text)}<br><span class="sub num">${md(t.d)} ${hm(t.h)}　変更者 ${esc(l.name)}</span></li>`};
-const accs=()=>S.users.map(x=>`<li>${line(true,`id="ac-${esc(x.id)}" data-a="acc" data-u="${esc(x.id)}"`,`<i ${col(x)}></i><b>${esc(x.name)}</b><span class="r">${x.role==='owner'?'代表':'従業員'}${x.active?'':'（停止中）'}<br><span class="sub">ID ${esc(x.login)}</span></span>`)}</li>`).join('');
+const accs=()=>S.users.map(x=>`<li>${line(true,`id="ac-${esc(x.id)}" data-a="acc" data-u="${esc(x.id)}"`,`<i ${col(x)}></i><b>${esc(x.name)}</b><span class="r">${RL[x.role]}${x.active?'':'（停止中）'}<br><span class="sub">ID ${esc(x.login)}</span></span>`)}</li>`).join('');
 const opt=(l,cur)=>l.map(x=>`<option value="${esc(x.id)}" ${x.id===cur?'selected':''}>${esc(x.name)}</option>`).join('');
 const SUB={
 shift(){const u=staff().find(x=>x.id===ui.bu)||staff()[0];if(!u)return'<p>「アカウント」で従業員を追加すると、シフトを入力できます。</p>';ui.bu=u.id;
   const rep=ui.bm==='rep',{ds,soft,ov,full,kept,hs}=targets(),m0=today().slice(0,7),ms=Array.from({length:25},(_,i)=>addM(m0,i));
   return`<div class="split"><div>${mbar()}${grid([u],'pick',d=>ds.includes(d),'mini pick',x=>x.u==='all'||x.u===u.id)}${legend()}</div>
-<section class="side"><h2>シフトを入力</h2>${seg([['pick','日付を選ぶ'],['rep','曜日で繰り返す']],ui.bm,'bm')}<div class="form"><label class="w" for="bu">従業員<select id="bu">${opt(staff(),u.id)}</select></label><label for="bs">開始${tin('bs',ui.bs,'required')}</label><label for="be">終了${tin('be',ui.be)}</label><p class="w sub">終了は空欄でも登録できます。</p><div class="w">${wsel('b',ui.bw)}</div>${rep?`<div class="w"><p class="sub" id="wl">曜日</p><div class="wds" role="group" aria-labelledby="wl">${[1,2,3,4,5,6,0].map(i=>`<button id="wd-${i}" data-a="wd" data-k="${i}" aria-pressed="${ui.wd.includes(i)}" aria-label="${W[i]}曜日">${W[i]}</button>`).join('')}</div></div><label for="rf">開始日<input type="date" id="rf" value="${esc(ui.rf)}"></label><label for="rt">終了月（末日まで）<select id="rt">${ms.map(m=>`<option value="${m}" ${m===ui.rt?'selected':''}>${ym(m)}</option>`).join('')}</select></label>`:''}</div>${rep?`<label class="ck" for="keep"><input type="checkbox" id="keep" ${ui.keep?'checked':''}><span>登録済みの日は変更しない</span></label>`:''}
+<section class="side"><h2>シフトを入力</h2>${seg([['pick','日付を選ぶ'],['rep','曜日で繰り返す']],ui.bm,'bm')}<div class="form"><label class="w" for="bu">名前<select id="bu">${opt(staff(),u.id)}</select></label><label for="bs">開始${tin('bs',ui.bs,'required')}</label><label for="be">終了${tin('be',ui.be)}</label><p class="w sub">終了は空欄でも登録できます。</p><div class="w">${wsel('b',ui.bw)}</div>${rep?`<div class="w"><p class="sub" id="wl">曜日</p><div class="wds" role="group" aria-labelledby="wl">${[1,2,3,4,5,6,0].map(i=>`<button id="wd-${i}" data-a="wd" data-k="${i}" aria-pressed="${ui.wd.includes(i)}" aria-label="${W[i]}曜日">${W[i]}</button>`).join('')}</div></div><label for="rf">開始日<input type="date" id="rf" value="${esc(ui.rf)}"></label><label for="rt">終了月（末日まで）<select id="rt">${ms.map(m=>`<option value="${m}" ${m===ui.rt?'selected':''}>${ym(m)}</option>`).join('')}</select></label>`:''}</div>${rep?`<label class="ck" for="keep"><input type="checkbox" id="keep" ${ui.keep?'checked':''}><span>登録済みの日は変更しない</span></label>`:''}
 ${rep&&ui.wd.length?`<p class="sub">黒い日付が対象です。押すとその日を外せます。${hs.length?`<br>祝日の${hs.length}日は登録しません：${few(hs)}`:''}${full.length?`<br>完全出勤不可の${full.length}日は登録しません。`:''}${kept.length?`<br>登録済みの${kept.length}日はそのまま残します。`:''}</p>`:''}
 ${soft.length?`<p class="msg warn">先約アリの日を含みます：${few(soft)}</p>`:''}${ov.length?`<p class="msg warn">登録済みのシフトを上書きします：${few(ov)}</p>`:''}
 <button id="bg" class="main" style="width:100%;margin-top:12px;min-height:52px" data-a="bulk" ${ds.length?'':'disabled'}>${ds.length?ds.length+'日分を登録':rep?ui.wd.length?'登録できる日がありません':'曜日を選択':'カレンダーで日付を選択'}</button>${ui.pick.length||(rep&&ui.wd.length)?'<button id="bc" style="width:100%;margin-top:8px" data-a="pickclear">選択を解除</button>':''}<button id="ds0" class="dl" data-a="since">〇日以降のシフトを全削除</button></section></div>`},
-punch(){if(!staff().some(u=>u.id===ui.fu))ui.fu='';const ps=S.punches.filter(p=>p.d.startsWith(ui.month)&&U(p.u).role==='staff'&&(!ui.fu||p.u===ui.fu)&&(!ui.fa||p.auto)).sort((a,b)=>a.d+a.i<b.d+b.i?1:-1);
-  return`<div class="nar">${mbar()}<div class="form" style="align-items:center"><select id="fu" aria-label="表示する人"><option value="">全員</option>${opt(staff(),ui.fu)}</select><label class="ck" for="fa"><input type="checkbox" id="fa" ${ui.fa?'checked':''}><span>自動退勤だけ</span></label></div>${staff().length?`<button id="np" data-a="npunch" data-u="${esc(staff()[0].id)}" data-d="${today()}">打刻を追加</button>`:''}<ul class="rows" style="margin-top:10px">${ps.map(prow).join('')||'<li class="sub">該当する打刻はありません</li>'}</ul></div>`},
+punch(){if(!act().some(u=>u.id===ui.fu))ui.fu='';const ps=S.punches.filter(p=>p.d.startsWith(ui.month)&&(!ui.fu||p.u===ui.fu)&&(!ui.fa||p.auto)).sort((a,b)=>a.d+a.i<b.d+b.i?1:-1);
+  return`<div class="nar">${mbar()}<div class="form" style="align-items:center"><select id="fu" aria-label="表示する人"><option value="">全員</option>${opt(act(),ui.fu)}</select><label class="ck" for="fa"><input type="checkbox" id="fa" ${ui.fa?'checked':''}><span>自動退勤だけ</span></label></div><button id="np" data-a="npunch" data-u="${esc((staff()[0]||me()).id)}" data-d="${today()}">打刻を追加</button><ul class="rows" style="margin-top:10px">${ps.map(prow).join('')||'<li class="sub">該当する打刻はありません</li>'}</ul></div>`},
 acc:()=>`<div class="nar"><div class="bar"><h2>アカウント</h2><button id="na" class="main" data-a="acc">追加</button></div><ul class="rows">${accs()}</ul></div>`,
 log:()=>`<div class="nar"><div class="bar"><h2>変更履歴</h2></div><ul class="rows">${S.logs.slice(0,50).map(lrow).join('')||'<li class="sub">まだ変更はありません</li>'}</ul></div>`};
 const V={
 calendar(){const p=openP(ui.me),n=jst();return`<div class="in hero"><div><p class="sub num" style="font-size:16px">${+n.d.slice(5,7)}月${+n.d.slice(8)}日（${W[dow(n.d)]}）</p><p id="clock" class="clock num">${n.h}</p></div>
-<ul class="who" aria-label="今いる人">${staff().map(u=>{const q=openP(u.id),l=plist(u.id,n.d).at(-1),s=S.shifts[u.id+'|'+n.d];return`<li><span class="av ${q?'now '+wk(q):''}" ${col(u)}>${esc([...u.name][0])}</span><span><b>${esc(u.name)}</b><br><span class="sub">${q?`${wl(q)} <span class="num">${hm(q.i)}〜</span>`:l?`退勤 <span class="num">${hm(l.o)}</span>`:s?`予定 <span class="num">${short(s)}</span>`:'予定なし'}</span></span></li>`}).join('')}</ul>
-${boss()?`<div class="cta"><button id="evt" class="main" data-a="ev" data-d="${n.d}">予定を追加</button><button id="tosh" data-a="tosh">シフトを入力</button></div>`:p?`<div class="pb on"><button id="punch" class="out" data-a="punch">${I(P.exit)}<span>退勤する</span></button>${seg([['o','出社'],['h','在宅']],wk(p),'pw')}</div>`:`<div class="pb"><button id="punch" data-a="punch" data-w="o">${I(P.off)}<span><b>出社</b>で出勤</span></button><button id="punchh" data-a="punch" data-w="h">${I(P.home)}<span><b>在宅</b>で出勤</span></button></div>`}</div>
-<div class="in sec">${mbar()}${grid(staff(),'day',d=>d===ui.day)}${legend()}${boss()?'<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。シフトはドラッグで別の日へ移せます（スマホは長押ししてから動かします）。</p>':'<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。＋から自分の予定や出勤できない日を入力できます。</p>'}<p class="sub" style="margin-top:4px;font-size:13px">船橋市 12時ごろの天気、9日先ごろまで。予報データ：<a href="https://api.met.no/">MET Norway</a>（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>）。先の日ほど外れやすくなります。</p></div></div>`},
+<ul class="who" aria-label="今いる人">${act().map(u=>{const q=openP(u.id),l=plist(u.id,n.d).at(-1),s=S.shifts[u.id+'|'+n.d];return`<li><span class="av ${q?'now '+wk(q):''}" ${col(u)}>${esc([...u.name][0])}</span><span><b>${esc(u.name)}</b><br><span class="sub">${q?`${wl(q)} <span class="num">${hm(q.i)}〜</span>`:l?`退勤 <span class="num">${hm(l.o)}</span>`:s?`予定 <span class="num">${short(s)}</span>`:u.role==='staff'?'予定なし':'未出勤'}</span></span></li>`}).join('')}</ul>
+${boss()?`<div class="cta"><button id="evt" class="main" data-a="ev" data-d="${n.d}">予定を追加</button><button id="tosh" data-a="tosh">シフトを入力</button></div>`:''}${p?`<div class="pb on"><button id="punch" class="out" data-a="punch">${I(P.exit)}<span>退勤する</span></button>${seg([['o','出社'],['h','在宅']],wk(p),'pw')}</div>`:`<div class="pb"><button id="punch" data-a="punch" data-w="o">${I(P.off)}<span><b>出社</b>で出勤</span></button><button id="punchh" data-a="punch" data-w="h">${I(P.home)}<span><b>在宅</b>で出勤</span></button></div>`}</div>
+<div class="in sec">${mbar()}${grid(staff().filter(u=>u.role==='staff'||hasM(u.id)),'day',d=>d===ui.day)}${legend()}${boss()?'<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。シフトはドラッグで別の日へ移せます（スマホは長押ししてから動かします）。</p>':`<p class="sub" style="margin-top:4px;font-size:13px">日付を押すと、その日の内容を開きます。${can(ui.me)?'＋から自分の予定や出勤できない日を入力できます。':''}</p>`}<p class="sub" style="margin-top:4px;font-size:13px">船橋市 12時ごろの天気、9日先ごろまで。予報データ：<a href="https://api.met.no/">MET Norway</a>（<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>）。先の日ほど外れやすくなります。</p></div></div>`},
 mypage(){const ps=S.punches.filter(p=>p.u===ui.me&&p.d.startsWith(ui.month)).sort((a,b)=>a.d+a.i<b.d+b.i?1:-1);return`<div class="in sec"><div class="split"><div>${mbar()}<p class="sub" style="margin-bottom:8px">日付をタップして、出勤できない日を登録します。</p>${grid([me()],'myday',()=>false,'mini',x=>x.u==='all'||x.u===ui.me)}${legend()}</div><section class="side"><div class="hd"><h2>自分の打刻</h2><button id="np" class="rd" data-a="npunch" data-u="${esc(ui.me)}" data-d="${today()}" aria-label="打刻を追加">${I(P.add)}</button></div><ul class="rows">${ps.map(prow).join('')||'<li class="sub">この月の打刻はありません</li>'}</ul></section></div></div>`},
 admin(){return`<div class="in sec" style="padding-top:24px">${seg([['shift','シフト'],['punch','打刻'],['acc','アカウント'],['log','履歴']],ui.sub,'sub')}${SUB[ui.sub]()}</div>`}};
 function draw(){
   paint();
   if(!ready||!me())return;
-  if(!V[ui.tab]||(ui.tab==='admin'&&!boss())||(ui.tab==='mypage'&&boss()))ui.tab='calendar';
+  if(!V[ui.tab]||(ui.tab==='admin'&&!boss())||(ui.tab==='mypage'&&me().role!=='staff'))ui.tab='calendar';
   const f=document.activeElement?.id;
   $('#as').textContent=me().name;
-  $('#nav').innerHTML=[['calendar','カレンダー',P.cal],boss()?['admin','管理',P.adm]:['mypage','マイページ',P.me]].map(([k,t,i])=>`<button id="n-${k}" data-a="tab" data-t="${k}" ${k===ui.tab?'aria-current="page"':''}>${I(i)}${t}</button>`).join('');
+  $('#nav').innerHTML=[['calendar','カレンダー',P.cal],...(boss()?[['admin','管理',P.adm]]:can(ui.me)?[['mypage','マイページ',P.me]]:[])].map(([k,t,i])=>`<button id="n-${k}" data-a="tab" data-t="${k}" ${k===ui.tab?'aria-current="page"':''}>${I(i)}${t}</button>`).join('');
   $('#app').innerHTML=V[ui.tab]();if(D.open&&D.dataset.day)dDay(D.dataset.day);
   if(f&&document.activeElement?.id!==f&&!$('#dlg').open)document.getElementById(f)?.focus({preventScroll:true})}
 
@@ -241,22 +244,22 @@ function dShift(u,d){if(!can(u))return;D.dataset.d=d;const k=u+'|'+d,s=S.shifts[
 function dOff(u,d,t=S.offs[u+'|'+d]||''){if(!can(u))return;const s=S.shifts[u+'|'+d];
   dlg(`${esc(U(u).name)}さん ${md(d)}`,dtabs(u,d,'off')+[['soft','△ '+OFF.soft.l],['full','✕ '+OFF.full.l],['','登録なし']].map(([k,l])=>`<button type="button" class="big" id="o-${k}" data-a="offsel" data-k="${k}" data-u="${esc(u)}" data-d="${d}" aria-pressed="${k===t}">${l}</button>`).join('')+(s?t==='full'?`<p class="msg stop">この日はシフト ${rng(s)} があります。保存するとシフトを削除します。</p>`:`<p class="msg">この日のシフト：${rng(s)}</p>`:''),()=>done(setOff(u,d,t)))}
 function dPunch(p,u,d,tab){u=p?p.u:u;if(!can(u))return;onDel=()=>{S.punches=S.punches.filter(x=>x!==p);log('punch',`${U(u).name}さんの ${md(p.d)} の打刻 ${hm(p.i)}–${p.o?hm(p.o):'勤務中'} を削除`);done(null,'打刻を削除しました')};
-  dlg(tab?`${esc(U(u).name)}さん ${md(d)}`:`打刻の${p?'修正':'追加'}`,(tab?dtabs(u,d,'new',p?.id):'')+`<div class="form">${tab?'':p||!boss()?`<p class="w"><b>${esc(U(u).name)}</b></p>`:`<label class="w" for="pu">従業員<select id="pu">${staff().map(x=>`<option value="${esc(x.id)}" ${x.id===u?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`}<label class="w" for="pd">日付<input type="date" id="pd" value="${p?p.d:d}" max="${today()}" required></label><label for="pi">出勤${tin('pi',p?p.i:'','required')}</label><label for="po">退勤${tin('po',p?.o||'')}</label></div>${wsel('d',wk(p||S.shifts[u+'|'+d]))}<p class="sub" style="margin-top:10px">勤務中なら退勤は空欄にします（今日のみ）。</p>`,()=>done(setPunch(p?.id,document.getElementById('pu')?.value||u,v('pd'),tv('pi'),tv('po'),readW('d'))),{del:p&&'打刻を削除'})}
+  dlg(tab?`${esc(U(u).name)}さん ${md(d)}`:`打刻の${p?'修正':'追加'}`,(tab?dtabs(u,d,'new',p?.id):'')+`<div class="form">${tab?'':p||!boss()?`<p class="w"><b>${esc(U(u).name)}</b></p>`:`<label class="w" for="pu">名前<select id="pu">${act().map(x=>`<option value="${esc(x.id)}" ${x.id===u?'selected':''}>${esc(x.name)}</option>`).join('')}</select></label>`}<label class="w" for="pd">日付<input type="date" id="pd" value="${p?p.d:d}" max="${today()}" required></label><label for="pi">出勤${tin('pi',p?p.i:'','required')}</label><label for="po">退勤${tin('po',p?.o||'')}</label></div>${wsel('d',wk(p||S.shifts[u+'|'+d]))}<p class="sub" style="margin-top:10px">勤務中なら退勤は空欄にします（今日のみ）。</p>`,()=>done(setPunch(p?.id,document.getElementById('pu')?.value||u,v('pd'),tv('pi'),tv('po'),readW('d'))),{del:p&&'打刻を削除'})}
 const shint=()=>{const h=$('#xh');if(!h)return;const d=v('xd'),ks=d?since(v('xu'),d):[],t=today(),p=ks.filter(k=>k.split('|')[1]<t).length,g=k=>md(k.split('|')[1]);
   h.textContent=!d?'日付を入れてください。':!ks.length?'この日以降のシフトはありません。':`${g(ks[0])}から${g(ks.at(-1))}までのシフト ${ks.length}件を削除します。${p?`過ぎたシフト${p}件も含みます。`:''}`;h.className=ks.length?'msg stop':'sub';D.querySelector('.main').disabled=!ks.length};
-function dSince(){if(!boss())return;dlg('〇日以降のシフトを全削除',`<div class="form"><label class="w" for="xu">従業員<select id="xu">${opt(staff(),ui.bu)}<option value="">全員</option></select></label><label class="w" for="xd">この日以降（この日も含む）<input type="date" id="xd" value="${today()}" required></label></div><p id="xh" aria-live="polite"></p><p class="sub">先約アリ・出勤不可・予定・打刻は消えません。</p>`,()=>{const u=v('xu'),d=v('xd'),n=since(u,d).length,un=delSince(u,d);if(!un)return;D.close();save();draw();toast(`シフト ${n}件を削除しました`,un,15000)},{okT:'削除する'});shint()}
+function dSince(){if(!boss())return;dlg('〇日以降のシフトを全削除',`<div class="form"><label class="w" for="xu">名前<select id="xu">${opt(staff(),ui.bu)}<option value="">全員</option></select></label><label class="w" for="xd">この日以降（この日も含む）<input type="date" id="xd" value="${today()}" required></label></div><p id="xh" aria-live="polite"></p><p class="sub">先約アリ・出勤不可・予定・打刻は消えません。</p>`,()=>{const u=v('xu'),d=v('xd'),n=since(u,d).length,un=delSince(u,d);if(!un)return;D.close();save();draw();toast(`シフト ${n}件を削除しました`,un,15000)},{okT:'削除する'});shint()}
 /* 入力画面：予定／先約アリ／出勤不可をタブで切り替える。代表は従業員を選んで連休を入れる */
 const mtabs=(k,d)=>seg([['ev','予定'],['soft','△ 先約アリ'],['full',boss()?'✕ 連休・不可':'✕ 出勤不可']].map(x=>[...x,`data-d="${d}"`]),k,'mt');
 const mu=()=>$('#ru')?.value||ui.me;
 const mhint=()=>{const h=$('#rh');if(!h)return;const a=v('rs'),b=v('re'),ds=a&&b>=a?span(a,b):[],n=h.dataset.k==='full'?ds.filter(d=>S.shifts[mu()+'|'+d]).length:0;
   h.textContent=!ds.length?'終了日は開始日以降にしてください。':`${ds.length}日分を登録します。${n?`この期間のシフト${n}日分は削除されます。`:''}`;h.className=n||!ds.length?'msg stop':'sub'};
 function dMine(k,d){if(k==='ev')return dEvent(null,d,true);const l=staff();if(boss()&&!l.length)return done('従業員がいません');
-  dlg(boss()?'予定の追加':'自分の予定を入力',mtabs(k,d)+`<p class="sub" style="margin-top:12px">${k==='full'?'この期間はシフトを登録できなくなります。':boss()?'シフトは登録できますが、入力時に注意が表示されます。':'シフトは登録できますが、代表に注意が表示されます。'}</p><div class="form">${boss()?`<label class="w" for="ru">従業員<select id="ru">${opt(l,ui.ru)}</select></label>`:''}<label for="rs">開始日<input type="date" id="rs" value="${d}" required></label><label for="re">終了日<input type="date" id="re" value="${d}" required></label></div><p id="rh" data-k="${k}" aria-live="polite"></p>`,()=>{
+  dlg(boss()?'予定の追加':'自分の予定を入力',mtabs(k,d)+`<p class="sub" style="margin-top:12px">${k==='full'?'この期間はシフトを登録できなくなります。':boss()?'シフトは登録できますが、入力時に注意が表示されます。':'シフトは登録できますが、代表に注意が表示されます。'}</p><div class="form">${boss()?`<label class="w" for="ru">名前<select id="ru">${opt(l,ui.ru)}</select></label>`:''}<label for="rs">開始日<input type="date" id="rs" value="${d}" required></label><label for="re">終了日<input type="date" id="re" value="${d}" required></label></div><p id="rh" data-k="${k}" aria-live="polite"></p>`,()=>{
     const u=mu(),a=v('rs'),b=v('re'),L=new Set(S.logs),old=a&&b>=a?span(a,b).map(x=>u+'|'+x).map(x=>[x,S.offs[x],S.shifts[x]]):[];if(boss())ui.ru=u;
     done(setOffs(u,a,b,k));if(D.open)return;show(a);
     toast(`${U(u).name}さんの${md(a)}${a===b?'':'〜'+md(b)} を登録しました`,()=>{for(const[x,o,s]of old){if(o)S.offs[x]=o;else delete S.offs[x];if(s)S.shifts[x]=s}S.logs=S.logs.filter(x=>L.has(x))})},{okT:'登録'});mhint()}
 /* 日付を押すと開く、その日の予定・シフト・打刻の一覧 */
-function dDay(d){const h=`<div id="side">${evs(d).map(x=>line(can(x.u),`id="ev-${x.id}" data-a="ev" data-id="${x.id}"`,`<i ${ecol(x)}></i><span><b>${esc(x.t)}</b><br><span class="sub">${esc(eu(x).name)}${x.g?'・'+rlab(x.gr,x.d,x.gd,x.gi):''}</span></span><span class="r num">${et(x)}</span>`)).join('')}${staff().map(u=>person(u,d)).join('')}</div>`,w=wx(d),t=`${md(d)}${hol(d)?`<span class="hn">${hol(d)}</span>`:''}${w?`<small>12時 ${IC[w[0]][0]} ${w[1]}℃</small>`:''}<button type="button" id="evn" class="rd" data-a="${boss()?'ev':'mine'}" data-k="ev" data-d="${d}" aria-label="${boss()?'予定を追加':'自分の予定・先約アリ・出勤不可を入力'}">${I(P.add)}</button>`;
+function dDay(d){const h=`<div id="side">${evs(d).map(x=>line(can(x.u),`id="ev-${x.id}" data-a="ev" data-id="${x.id}"`,`<i ${ecol(x)}></i><span><b>${esc(x.t)}</b><br><span class="sub">${esc(eu(x).name)}${x.g?'・'+rlab(x.gr,x.d,x.gd,x.gi):''}</span></span><span class="r num">${et(x)}</span>`)).join('')}${staff().filter(u=>u.role==='staff'||S.shifts[u.id+'|'+d]||S.offs[u.id+'|'+d]||boss()||plist(u.id,d).length).map(u=>person(u,d)).join('')}${act().filter(u=>u.role==='owner').flatMap(u=>plist(u.id,d).map(p=>line(boss(),`id="ep-${p.id}" data-a="epunch" data-id="${p.id}"`,`${dot(u,p)}<b>${esc(u.name)}</b><span class="r"><span class="sub">打刻 ${pt(p)}</span></span>`))).join('')}</div>`,w=wx(d),t=`${md(d)}${hol(d)?`<span class="hn">${hol(d)}</span>`:''}${w?`<small>12時 ${IC[w[0]][0]} ${w[1]}℃</small>`:''}${can(ui.me)?`<button type="button" id="evn" class="rd" data-a="${boss()?'ev':'mine'}" data-k="ev" data-d="${d}" aria-label="${boss()?'予定を追加':'自分の予定・先約アリ・出勤不可を入力'}">${I(P.add)}</button>`:''}`;
   if(D.open&&D.dataset.day===d&&D.dataset.h===t+h)return;dlg(t,h);D.dataset.day=d;D.dataset.h=t+h}
 const show=d=>{ui.day=d;ui.month=d.slice(0,7);draw()};
 const ALL=()=>!!$('#dsall')?.checked;
@@ -404,9 +407,9 @@ $('#gate').addEventListener('submit',async e=>{e.preventDefault();const id=$('#l
 async function issue(id,loginId,pw,extra){const e=loginId+'.'+Math.random().toString(36).slice(2,8),a=initializeApp(CFG,'new'+Date.now());
   try{const c=await createUserWithEmailAndPassword(getAuth(a),e+MAIL,pw),w=writeBatch(db);const old=await getDocs(query(collection(db,'logins'),where('user','==',id)));old.forEach(d=>w.delete(d.ref));w.set(doc(db,'logins',c.user.uid),{user:id});w.set(doc(db,'ids',loginId),{e});extra?.(w);await w.commit()}finally{await deleteApp(a)}}
 function dAcc(u){if(!boss())return;let c=u?.color||COLORS.find(x=>!S.users.some(y=>y.color===x))||COLORS[0];const self=u?.id===ui.me,solo=u?.role==='owner'&&u.active&&act().filter(x=>x.role==='owner').length<2;
-  const out1=()=>{const p=openP(u.id);if(p){p.o=jst().h;p.auto=true}}; // 停止・代表への変更で、勤務中のまま残さない
+  const out1=()=>{const p=openP(u.id);if(p){p.o=jst().h;p.auto=true}}; // 停止で、勤務中のまま残さない
   onDel=()=>{if(solo)return done('代表が1人もいなくなるため停止できません');u.active=!u.active;if(!u.active)out1();log('account',`${u.name}さんのアカウントを${u.active?'再開':'停止'}`);done()};
-  dlg(u?'アカウントの編集':'アカウントの追加',`<div class="form"><label class="w" for="an">名前<input id="an" maxlength="12" value="${esc(u?.name)}" required></label><label for="al">ログインID<input id="al" maxlength="30" autocapitalize="off" autocomplete="off" value="${esc(u?.login)}" required></label><label for="ar">権限<select id="ar"><option value="staff">従業員</option><option value="owner" ${u?.role==='owner'?'selected':''}>代表</option></select></label>${self?'':`<label class="w" for="ap">${u?'新しいパスワード（再発行するときだけ）':'最初のパスワード'}<input id="ap" autocomplete="off" autocapitalize="off" minlength="8" placeholder="8文字以上" ${u?'':'required'}></label>`}</div><p class="sub">色</p><div class="sw">${COLORS.map((x,i)=>`<button type="button" style="${cvar(x)}" data-a="col" data-c="${x}" aria-label="色${i+1}" aria-pressed="${x===c}"></button>`).join('')}</div><p class="sub" style="margin-top:10px">${self?'自分のパスワードは、右上の名前から変えられます。':'ログインIDとパスワードは、本人に直接伝えてください。'}</p>`,async()=>{
+  dlg(u?'アカウントの編集':'アカウントの追加',`<div class="form"><label class="w" for="an">名前<input id="an" maxlength="12" value="${esc(u?.name)}" required></label><label for="al">ログインID<input id="al" maxlength="30" autocapitalize="off" autocomplete="off" value="${esc(u?.login)}" required></label><label for="ar">権限<select id="ar">${['staff','ext','owner'].map(k=>[k,RL[k]]).map(([k,t])=>`<option value="${k}" ${k===(u?.role||'staff')?'selected':''}>${t}</option>`).join('')}</select></label>${self?'':`<label class="w" for="ap">${u?'新しいパスワード（再発行するときだけ）':'最初のパスワード'}<input id="ap" autocomplete="off" autocapitalize="off" minlength="8" placeholder="8文字以上" ${u?'':'required'}></label>`}</div><p class="sub">色</p><div class="sw">${COLORS.map((x,i)=>`<button type="button" style="${cvar(x)}" data-a="col" data-c="${x}" aria-label="色${i+1}" aria-pressed="${x===c}"></button>`).join('')}</div><p class="sub" style="margin-top:10px">${self?'自分のパスワードは、右上の名前から変えられます。':'ログインIDとパスワードは、本人に直接伝えてください。'}</p>`,async()=>{
     const name=v('an').trim(),lg=v('al').trim().toLowerCase(),role=v('ar'),pw=$('#ap')?.value||'';c=D.querySelector('.sw [aria-pressed=true]').dataset.c;
     if(!name||!lg)return done('名前とログインIDを入れてください');if(!/^[a-z0-9._-]+$/.test(lg))return done('ログインIDは半角の英数字で入れてください');
     if(S.users.some(x=>x!==u&&x.login===lg))return done('このログインIDは使われています');if(solo&&role!=='owner')return done('代表が1人もいなくなるため変更できません');
@@ -417,7 +420,7 @@ function dAcc(u){if(!boss())return;let c=u?.color||COLORS.find(x=>!S.users.some(
       else if(was!==lg){let e=self?auth.currentUser.email.split('@')[0]:null;for(const k of[was,lg])if(!e){const o=await getDoc(doc(db,'ids',k));if(o.exists())e=o.data().e}
         if(!e){b.disabled=false;return done('ログインIDを変えるには、新しいパスワードも入れてください')}
         also=w=>{w.set(doc(db,'ids',lg),{e});w.delete(doc(db,'ids',was))}}
-      const t=U(id)||{id,active:true,no:Math.max(0,...S.users.map(x=>x.no||0))+1},wasRole=t.role,by=me().name;Object.assign(t,{name,login:lg,role,color:c});if(!u)S.users.push(t);else if(role==='owner'&&wasRole!=='owner')out1();
+      const t=U(id)||{id,active:true,no:Math.max(0,...S.users.map(x=>x.no||0))+1},by=me().name;Object.assign(t,{name,login:lg,role,color:c});if(!u)S.users.push(t);
       log('account',`${name}さんのアカウントを${u?pw?'変更し、パスワードを再発行':'変更':'追加'}`);S.logs[0].name=by; // 自分の名前を変えたときも、変更前の名前で記録する（ルールが保存済みの名前と照らし合わせる）
       done()
     }catch(e){console.error(e);b.disabled=false;done('保存できませんでした。通信を確かめて、もう一度お試しください')}},{del:u&&!self&&(u.active?'利用を停止':'利用を再開')})}

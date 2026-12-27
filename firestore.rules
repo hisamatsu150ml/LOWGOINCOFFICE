@@ -24,11 +24,14 @@ service cloud.firestore {
       allow create, update: if boss();
       allow create: if first() && u == 'u1' && request.resource.data.role == 'owner';
     }
-    // 1人1か月で1件。文書名は「利用者_年-月」。従業員が書けるのは自分の分だけ
+    // 1人1か月で1件。文書名は「利用者_年-月」。従業員が書けるのは自分の分だけ、外部が書けるのは自分の打刻だけ
     match /months/{m} {
+      function own() { return m.matches(who() + '_[0-9]{4}-[0-9]{2}'); }
       allow read: if ok();
-      allow create, update: if (boss() || (ok() && usr().role == 'staff' && m.matches(who() + '_[0-9]{4}-[0-9]{2}')))
+      allow create, update: if (boss() || (ok() && usr().role == 'staff' && own()))
         && request.resource.data.keys().hasOnly(['shifts', 'offs', 'punches', 'ev']);
+      allow create: if ok() && usr().role == 'ext' && own() && request.resource.data.keys().hasOnly(['punches']);
+      allow update: if ok() && usr().role == 'ext' && own() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['punches']);
     }
     match /logs/{l} {
       allow read: if boss();
